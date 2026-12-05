@@ -1,0 +1,12 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.db
+.pytest_cache/
+.agentroads/
+node_modules/
+
+agent_client/agent_memory.json
+check_db.py
