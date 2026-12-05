@@ -2,12 +2,17 @@
 
 Tab 1 "Run a task": give an agent a task, inspect its delegated identity & limits, approve risky steps, view the result.
 Tab 2 "Admin & audit": kill switch, scoped permissions, daily budget controls, and tamper-evident activity log.
+
+If the gateway is not already running on a local address, the dashboard starts it in the background
+(this is what makes a single Streamlit Cloud deployment work).
 """
+import subprocess
 import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -25,6 +30,40 @@ USER_ID = llm_agent.USER_ID
 AGENT_ID = llm_agent.AGENT_ID
 
 st.set_page_config(page_title="AgentRoads", layout="wide")
+
+
+# ------------------------------------------------------------------ gateway auto-start
+def _gateway_up(url: str) -> bool:
+    try:
+        requests.get(f"{url}/", timeout=1)
+        return True
+    except Exception:
+        return False
+
+
+@st.cache_resource
+def start_gateway_if_needed() -> str:
+    """Start the FastAPI gateway in the background when API_URL points to this machine.
+
+    Returns a short status string. Does nothing if the gateway is already running
+    (local development) or if AGENTROADS_URL points to a remote gateway.
+    """
+    parsed = urlparse(API_URL)
+    if parsed.hostname not in ("127.0.0.1", "localhost"):
+        return "remote"
+    if _gateway_up(API_URL):
+        return "already-running"
+    port = parsed.port or 8000
+    subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "backend.main:app",
+         "--host", "127.0.0.1", "--port", str(port)],
+        cwd=str(ROOT),
+    )
+    for _ in range(40):
+        if _gateway_up(API_URL):
+            return "started"
+        time.sleep(0.5)
+    return "failed"
 
 
 # ------------------------------------------------------------------ helpers
@@ -201,11 +240,16 @@ def render_event(ev):
         st.error(ev["text"])
 
 
-# ------------------------------------------------------------------ load data
+# ------------------------------------------------------------------ start gateway + load data
+_gw_status = start_gateway_if_needed()
+
 try:
     res = api("GET", "/v1/state")
 except Exception:
     st.error("The gateway is not running. Start it with: uvicorn backend.main:app --reload --port 8000")
+    if _gw_status == "failed":
+        st.caption("The dashboard tried to start the gateway automatically but it did not come up. "
+                   "Check the app logs.")
     st.stop()
 if res.status_code == 401:
     st.error("ADMIN_TOKEN in your .env does not match the gateway's ADMIN_TOKEN.")
@@ -295,13 +339,13 @@ with tab_user:
     st.subheader("What should your agent do?")
     pc = st.columns(3)
     for col, name in zip(pc, PRESETS):
-        col.button(name, on_click=use_preset, args=(name,), use_container_width=True)
+        col.button(name, on_click=use_preset, args=(name,), width="stretch")
     st.text_area("Task", key="task_text", height=90, label_visibility="collapsed")
 
     opt1, opt2, opt3 = st.columns([2, 2, 1])
     opt1.checkbox("Simulate a malicious web page (security test)", key="poison")
     opt2.checkbox("Use verified agent memory cache", key="use_memory")
-    if opt3.button("Clear memory", use_container_width=True):
+    if opt3.button("Clear memory", width="stretch"):
         llm_agent.clear_memory()
         st.toast("Agent memory cleared.", icon="🧹")
 
@@ -343,19 +387,19 @@ with tab_user:
                 )
                 st.caption(friendly_reason(pending.get("reason")))
                 a, b, c = st.columns([2, 2, 1])
-                if a.button("Approve", type="primary", use_container_width=True):
+                if a.button("Approve", type="primary", width="stretch"):
                     r = api("POST", f"/v1/approve/{pending['log_id']}?approve=true")
                     if r.status_code != 200:
                         st.error(r.text)
                     with run["lock"]:
                         run["pending"] = None
                     st.rerun()
-                if b.button("Reject", use_container_width=True):
+                if b.button("Reject", width="stretch"):
                     api("POST", f"/v1/approve/{pending['log_id']}?approve=false")
                     with run["lock"]:
                         run["pending"] = None
                     st.rerun()
-                if c.button("Refresh", use_container_width=True):
+                if c.button("Refresh", width="stretch"):
                     st.rerun()
 
         answer = next((e for e in events_snapshot if e["kind"] == "answer"), None)
@@ -395,11 +439,11 @@ with tab_admin:
             with st.container(border=True):
                 st.markdown(f"**{a['name']}** (`{a['agent_id']}`) is **{a['status']}**")
                 if a["status"] == "ACTIVE":
-                    if st.button("Switch agent off", key=f"rev_{a['agent_id']}", use_container_width=True):
+                    if st.button("Switch agent off", key=f"rev_{a['agent_id']}", width="stretch"):
                         api("POST", f"/v1/agents/{a['agent_id']}/revoke")
                         st.rerun()
                 else:
-                    if st.button("Switch agent on", key=f"rein_{a['agent_id']}", use_container_width=True):
+                    if st.button("Switch agent on", key=f"rein_{a['agent_id']}", width="stretch"):
                         api("POST", f"/v1/agents/{a['agent_id']}/reinstate")
                         st.rerun()
 
@@ -439,9 +483,9 @@ with tab_admin:
             ttl = st.number_input("Expires in (minutes)", value=60, step=5)
 
             col_save, col_topup = st.columns(2)
-            save_clicked = col_save.form_submit_button("Save permission", use_container_width=True)
+            save_clicked = col_save.form_submit_button("Save permission", width="stretch")
             topup_clicked = col_topup.form_submit_button(
-                "Reset / +500 daily budget", use_container_width=True
+                "Reset / +500 daily budget", width="stretch"
             )
 
             if save_clicked or topup_clicked:
@@ -468,13 +512,13 @@ with tab_admin:
 
     st.subheader("Activity log")
     if state["audit_logs"]:
-        st.dataframe(activity_table(state["audit_logs"]), use_container_width=True, hide_index=True)
+        st.dataframe(activity_table(state["audit_logs"]), width="stretch", hide_index=True)
         with st.expander("Technical view (hash-chained entries)"):
             cols = [
                 "seq", "created_at", "agent_id", "action", "merchant",
                 "amount", "decision", "reason", "receipt_hash", "hash",
             ]
-            st.dataframe(pd.DataFrame(state["audit_logs"])[cols], use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(state["audit_logs"])[cols], width="stretch", hide_index=True)
     else:
         st.write("No activity yet.")
 
