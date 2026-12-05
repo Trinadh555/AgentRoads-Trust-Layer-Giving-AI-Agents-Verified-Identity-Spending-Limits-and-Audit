@@ -6,7 +6,6 @@
 > AI agent act on a human's behalf with a verified identity, scoped permissions, bounded spending,
 > human approval, and a tamper-evident audit trail, **without ever holding a vendor API key.**
 
-![Dashboard](docs/screenshots/01-dashboard.png)
 
 ---
 
@@ -190,9 +189,6 @@ process holds nothing but its own signing key (stored in `.agentroads/`, git-ign
 
 The *Admin & audit* tab shows permissions, wallet, kill switch and the hash-chained log.
 
-![Approval](docs/screenshots/02-approval.png)
-![Result](docs/screenshots/03-result.png)
-![Security test](docs/screenshots/04-security-test.png)
 
 **From the command line:**
 
